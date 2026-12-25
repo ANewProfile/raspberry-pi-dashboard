@@ -19,7 +19,7 @@ const score = t => t.score ?? '–';
 
 // Key names follow e.key, so AZERTY, Dvorak etc. work. Only when that is unusable (an input
 // method's "Process", a dead key, a Cyrillic letter...) fall back to the physical key.
-const CODES = {KeyM: 'm', KeyA: 'a', KeyD: 'd', BracketLeft: '[', BracketRight: ']', NumpadEnter: 'Enter',
+const CODES = {KeyM: 'm', KeyA: 'a', BracketLeft: '[', BracketRight: ']', NumpadEnter: 'Enter',
   ...Object.fromEntries(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Tab'].map(k => [k, k]))};
 const unusable = /^$|^(Process|Unidentified|Dead)$|^(?!\p{Script=Latin})\p{L}$/u;
 const keyName = e => (unusable.test(e.key) && CODES[e.code]) ||
@@ -71,8 +71,6 @@ export function mount(hero, bar) {
   let auto = null, shown = null;
   let history = new Map();            // game id -> scores seen on the previous poll
   let tab = null, sub = null, order = [], sports = [], leagues = [];
-  let demo = null;                    // while demo mode is on: {stop, saved}
-  let latest = null;                  // newest real {data, stale}, kept up to date during a demo
   // keyboard highlight in the menu: the game, and its position in case the game vanishes
   let sel = null, selAt = 0;
 
@@ -100,9 +98,8 @@ export function mount(hero, bar) {
     return n;
   });
   const mode = el('span', 'mode');
-  const [demoKey] = keys([['D', 'demo', 'd', true]]);
   const hint = el('div', 'hint', mode,
-    ...keys([['M', 'menu', 'm'], ['← →', 'game', 'ArrowLeft ArrowRight', true], ['A', 'auto', 'a']]), demoKey,
+    ...keys([['M', 'menu', 'm'], ['← →', 'game', 'ArrowLeft ArrowRight', true], ['A', 'auto', 'a']]),
     el('span', 'lost', el('span', 'long', 'Keyboard not focused'), el('span', 'short', 'No focus'), ': press Alt+Tab'));
   burger.after(hint);
   const tabs = el('div', 'tabs'), subs = el('div', 'tabs subs'), grid = el('div', 'grid');
@@ -140,10 +137,8 @@ export function mount(hero, bar) {
     set(warn, old && loaded ? '⚠ Reconnecting, scores may be old' : '');
     root.classList.toggle('old', !!old);
     const picked = !!g && g.id === saved;
-    set(mode, demo ? 'Demo' : picked ? 'Picked' : 'Auto');
-    mode.classList.toggle('picked', picked && !demo);
-    mode.classList.toggle('demo', !!demo);
-    set(demoKey.lastChild, demo ? ' exit demo' : ' demo');
+    set(mode, picked ? 'Picked' : 'Auto');
+    mode.classList.toggle('picked', picked);
     set(league, g?.league ?? '');
     set(status, g?.status ?? '');
     if (g?.id !== shown) root.querySelectorAll('.fx').forEach(n => n.remove());
@@ -274,7 +269,6 @@ export function mount(hero, bar) {
     m: e => e.repeat || toggle(true),
     ArrowLeft: () => browse(-1),
     ArrowRight: () => browse(1),
-    d: e => e.repeat || toggleDemo().catch(console.error),
   };
   const menuKeys = {...shared,
     m: e => e.repeat || toggle(false),
@@ -318,7 +312,7 @@ export function mount(hero, bar) {
   window.focus();   // only helps within the browser; it can't take focus from another window
   checkFocus();
 
-  function show(data, stale) {
+  function update(data, stale) {
     const before = shown;
     games = data.games;
     loaded = true;
@@ -333,29 +327,8 @@ export function mount(hero, bar) {
       celebrate(root, sides, games.find(g => g.id === shown), events.get(shown));
   }
 
-  // ---- feed, real or demo ----
-  function update(data, stale) {
-    latest = {data, stale};
-    if (!demo) show(data, stale);
-  }
   function fail() {
-    if (latest) latest.stale = true;
-    if (!demo) { offline = true; render(); }
-  }
-  async function toggleDemo() {
-    if (!demo) {
-      const {run} = await import('./sports-demo.js');
-      if (demo) return;   // pressed twice while loading
-      demo = {saved, stop: null};
-      saved = auto = null;
-      demo.stop = run(d => show(d, false), () => shown);
-      return;
-    }
-    demo.stop();
-    saved = demo.saved;   // back to whatever was picked before
-    demo = auto = null;
-    if (latest) return show(latest.data, latest.stale);
-    games = []; loaded = false;   // no real scores have arrived yet
+    offline = true;
     render();
   }
   render();
