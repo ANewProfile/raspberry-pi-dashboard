@@ -1,11 +1,13 @@
-import importlib, pkgutil, time
-from fastapi import FastAPI, HTTPException
+import asyncio, importlib, pkgutil, time
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 import widgets
 
 REG = {m.name: importlib.import_module(f"widgets.{m.name}")
        for m in pkgutil.iter_modules(widgets.__path__)}
-cache = {}  # name -> (timestamp, data)
+RETRY = 10  # max seconds to wait before retrying a failed fetch
+cache = {}  # name -> (timestamp of last attempt, data, error)
+locks = {}  # name -> lock, so concurrent requests share one upstream fetch
 
 app = FastAPI()
 
@@ -14,18 +16,24 @@ def names():
     return sorted(REG)
 
 @app.get("/api/{name}")
-async def get(name: str):
+async def get(name: str, response: Response):
     mod = REG.get(name)
     if not mod:
         raise HTTPException(404)
-    ts, data = cache.get(name, (0, None))
-    if time.time() - ts > mod.TTL:
-        try:
-            data = await mod.fetch()
-            cache[name] = (time.time(), data)
-        except Exception as e:
-            if data is None:   # no stale data to fall back on
-                raise HTTPException(502, str(e))
+    async with locks.setdefault(name, asyncio.Lock()):
+        ts, data, err = cache.get(name, (0, None, None))
+        # widgets may define ttl(data) to vary freshness; otherwise TTL applies
+        ttl = mod.ttl(data) if data is not None and hasattr(mod, "ttl") else mod.TTL
+        if time.time() - ts > (min(ttl, RETRY) if err else ttl):
+            try:
+                data, err = await mod.fetch(), None
+            except Exception as e:
+                err = str(e) or type(e).__name__
+            cache[name] = (time.time(), data, err)
+    if data is None:   # no stale data to fall back on
+        raise HTTPException(502, err)
+    if err:
+        response.headers["X-Stale"] = "1"
     return data
 
 app.mount("/", StaticFiles(directory="static", html=True))

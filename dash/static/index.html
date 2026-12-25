@@ -1,29 +1,57 @@
 <!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dashboard</title>
 <style>
-  body{margin:0;background:#000;color:#eee;font:2.2vw system-ui}
-  #grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(30vw,1fr));gap:1.5vw;padding:1.5vw}
-  .card{background:#151515;border-radius:1vw;padding:1.5vw;transition:opacity .3s}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#eee;font:16px system-ui}
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;padding:8px;gap:8px;user-select:none}
+  #bar{display:flex;align-items:center;gap:8px;height:52px;flex:none}
+  #strip{display:flex;justify-content:flex-end;gap:8px;margin-left:auto;min-width:0;height:100%;overflow:hidden}
+  #hero{flex:1;min-height:0;display:flex}
+  #hero>*{flex:1;min-width:0;min-height:0}
+  .card{display:flex;align-items:center;gap:.6em;background:#151515;border-radius:10px;padding:0 14px;white-space:nowrap;overflow:hidden}
   .card.stale{opacity:.35}
-  h2{margin:0 0 .5em;font-size:.7em;color:#888;text-transform:uppercase}
+  h2{margin:0;font-size:11px;color:#888;text-transform:uppercase}
+  @media (max-width:480px){ .card h2{display:none} }
 </style>
-<div id="grid"></div>
+<header id="bar"><div id="strip"></div></header>
+<main id="hero"></main>
 <script>
+// A widget module (/w/{name}.js) exports either a default data -> HTML function (shown
+// as a compact card in the top strip) or mount(hero, bar) -> {update(data, stale), fail()}
+// to take over the main area (return null to skip polling).
+const $ = id => document.getElementById(id);
+
 async function mount(name) {
-  const card = document.createElement('section');
-  card.className = 'card';
-  card.innerHTML = `<h2>${name}</h2><div></div>`;
-  document.getElementById('grid').append(card);
-  const body = card.lastChild;
-  const render = (await import(`/w/${name}.js`)).default;
+  const mod = await import(`/w/${name}.js`);
+  let view;
+  if (mod.mount) view = mod.mount($('hero'), $('bar'));
+  else {
+    const card = document.createElement('section');
+    card.className = 'card';
+    card.innerHTML = '<h2></h2><div></div>';
+    card.firstChild.textContent = name;
+    $('strip').append(card);
+    view = {
+      update(data, stale) { card.lastChild.innerHTML = mod.default(data); card.classList.toggle('stale', stale); },
+      fail() { card.classList.add('stale'); },
+    };
+  }
+  if (!view) return;
+  // setTimeout after each response, so requests never overlap
   const tick = async () => {
+    let wait = 15;
     try {
-      const r = await fetch(`/api/${name}`);
-      if (!r.ok) throw 0;
-      body.innerHTML = render(await r.json());
-      card.classList.remove('stale');
-    } catch { card.classList.add('stale'); }
+      const r = await fetch(`/api/${name}`, {cache: 'no-store', signal: AbortSignal.timeout(12000)});
+      if (!r.ok) throw new Error(r.status);
+      const data = await r.json();
+      wait = data.poll || wait;
+      view.update(data, r.headers.has('X-Stale'));
+    } catch (e) { console.warn(name, e); wait = 5; view.fail(); }
+    setTimeout(tick, wait * 1000);
   };
-  tick(); setInterval(tick, 15000);
+  tick();
 }
-fetch('/api').then(r => r.json()).then(ns => ns.forEach(n => mount(n).catch(console.error)));
+fetch('/api').then(r => r.json()).then(ns => ns.forEach(n => mount(n).catch(console.error)))
+  .catch(() => setTimeout(() => location.reload(), 5000));
 </script>

@@ -1,2 +1,2 @@
-export default d => `<div style="font-size:3em">${Math.round(d.temp)}°</div>
-  <div>H ${Math.round(d.hi)}° / L ${Math.round(d.lo)}°</div>`;
+export default d => `<b style="font-size:30px">${Math.round(d.temp)}°</b>
+  <span style="color:#aaa">H ${Math.round(d.hi)}° / L ${Math.round(d.lo)}°</span>`;
