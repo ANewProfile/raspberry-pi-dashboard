@@ -20,7 +20,7 @@ export function detect(games, history, now) {
       if (delta > 0) {
         const play = newPlay && g.last.team === i ? g.last : null;
         if (!events.has(g.id)) events.set(g.id, []);
-        events.get(g.id).push({team: i, delta, kind: classify(g.league, delta, play)});
+        events.get(g.id).push({team: i, delta, kind: classify(g.sport, delta, play)});
       }
       // peakAt is when the score was last at its peak, so the window starts at the dip
       return t.score >= base ? {score: t.score, peak: t.score, peakAt: now}
@@ -31,8 +31,8 @@ export function detect(games, history, now) {
   return {events, seen};
 }
 
-export function classify(league, delta, play) {
-  if (league === 'NBA') {
+export function classify(sport, delta, play) {
+  if (sport === 'NBA' || sport === 'WNBA') {
     // a +3 may be several baskets: trust the last play if it shows this team scoring
     if (play?.value > 0) {
       if (play.value === 3) return 'three';
@@ -40,7 +40,9 @@ export function classify(league, delta, play) {
     }
     return delta === 1 ? 'one' : delta === 2 ? 'two' : delta === 3 ? 'three' : 'points';
   }
-  if (league === 'NFL') {
+  if (sport === 'SOCCER') return 'goal';
+  if (sport === 'MLB' && /homer|home run|grand slam/i.test(play?.text ?? '')) return 'hr';
+  if (sport === 'NFL') {
     if (delta >= 6 && delta <= 8) return 'td';
     if (delta === 3) return 'fg';
     if (delta > 8 && /touchdown/i.test(play?.type ?? '')) return 'td';
@@ -49,9 +51,9 @@ export function classify(league, delta, play) {
 }
 
 // bigger number wins the banner when both teams score in one poll
-const RANK = {one: 0, points: 1, two: 2, fg: 3, three: 4, td: 5};
-const LABEL = {two: 'BUCKET!', three: 'THREE!', fg: 'FIELD GOAL!', td: 'TOUCHDOWN!'};
-const LIFE = {one: 1200, points: 1400, two: 1500, fg: 2600, three: 2600, td: 3200};
+const RANK = {one: 0, points: 1, two: 2, fg: 3, three: 4, goal: 5, hr: 5, td: 5};
+const LABEL = {two: 'BUCKET!', three: 'THREE!', fg: 'FIELD GOAL!', td: 'TOUCHDOWN!', goal: 'GOAL!', hr: 'HOME RUN!'};
+const LIFE = {one: 1200, points: 1400, two: 1500, fg: 2600, three: 2600, goal: 3200, hr: 3200, td: 3200};
 const CONFETTI = 24;
 
 export function celebrate(root, sides, game, events) {
@@ -109,7 +111,7 @@ export function celebrate(root, sides, game, events) {
       {transform: 'translate(0,45vh) scale(1.8) rotate(0)', opacity: 1},
       {transform: 'translate(0,0) scale(1) rotate(540deg)', opacity: 1, offset: .6},
       {transform: 'translate(0,-14vh) scale(.5) rotate(900deg)', opacity: 0}], 1700);
-  } else if (kind === 'td') {
+  } else if (kind === 'td' || kind === 'goal' || kind === 'hr') {
     const colors = [t.color, '#fff', '#ffd23f'];
     for (let i = 0; i < CONFETTI; i++) {
       const bit = add(fx, 'bit');
@@ -123,7 +125,7 @@ export function celebrate(root, sides, game, events) {
 }
 
 function pop(num, kind) {
-  const peak = {one: 1.08, points: 1.12, two: 1.2, fg: 1.25, three: 1.4, td: 1.45}[kind];
+  const peak = {one: 1.08, points: 1.12, two: 1.2, fg: 1.25, three: 1.4, goal: 1.45, hr: 1.45, td: 1.45}[kind];
   anim(num, [{transform: 'scale(1)'}, {transform: `scale(${peak}) rotate(-3deg)`, offset: .3},
              {transform: 'scale(.95)', offset: .65}, {transform: 'scale(1)'}],
        RANK[kind] >= 3 ? 1100 : 600);

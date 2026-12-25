@@ -2,7 +2,7 @@
 // are only ever assigned through textContent.
 import {celebrate, detect} from './sports-fx.js';
 
-const KEY = 'dash.game', PAGE = 16;
+const PAGE = 16;
 const ORDER = {in: 0, pre: 1, post: 2};
 
 const el = (tag, cls, ...kids) => {
@@ -13,25 +13,58 @@ const el = (tag, cls, ...kids) => {
 };
 const set = (n, text) => { if (n.textContent !== text) n.textContent = text; };
 const byPriority = (a, b) => ORDER[a.state] - ORDER[b.state] ||
-  (a.state === 'post' ? b.start - a.start : a.start - b.start);
+  (a.state === 'in' ? a.rank - b.rank : 0) ||   // live: favor the leagues listed first
+  (a.state === 'post' ? b.start - a.start : a.start - b.start) || a.rank - b.rank;
 const score = t => t.score ?? '–';
+
+// Football field. The away team is on the left like its score, so it drives right.
+function makeField() {
+  const ends = [el('div', 'end'), el('div', 'end')];
+  const drive = el('div', 'drive'), first = el('div', 'first'), ball = el('div', 'fball', '🏈');
+  const arrow = el('div', 'arrow'), turf = el('div', 'turf', drive, first, ball, arrow);
+  for (let y = 10; y < 100; y += 10) {
+    const line = el('div', 'yard', y % 20 && y !== 50 ? '' : String(Math.min(y, 100 - y)));
+    line.style.left = `${y}%`;
+    turf.prepend(line);
+  }
+  const box = el('div', 'field', ends[0], turf, ends[1]);
+  const left = yards => 100 - yards;   // the feed counts yards from the home goal line
+  function update(g) {
+    const f = g.field, on = f.ball != null;
+    g.teams.forEach((t, i) => { set(ends[i], t.abbr); ends[i].style.background = t.color; });
+    box.classList.toggle('red', f.red);
+    ball.hidden = arrow.hidden = !on;
+    first.hidden = f.first == null;
+    drive.hidden = !on || f.drive == null;
+    if (!on) return f.text;
+    const at = left(f.ball), right = f.poss === 0;
+    ball.style.left = `${at}%`;
+    arrow.style.left = `calc(${at}% ${right ? '+' : '-'} 4.5vmin)`;
+    set(arrow, right ? '▶' : '◀');
+    if (f.first != null) first.style.left = `${left(f.first)}%`;
+    if (f.drive != null) {
+      const from = left(f.drive);
+      drive.style.left = `${Math.min(from, at)}%`;
+      drive.style.width = `${Math.abs(from - at)}%`;
+      drive.style.background = g.teams[f.poss].color;
+    }
+    return `${g.teams[f.poss].abbr} ball · ${f.text}`;
+  }
+  return {box, update};
+}
 
 export function mount(hero, bar) {
   document.head.append(Object.assign(document.createElement('link'), {rel: 'stylesheet', href: '/w/sports.css'}));
-  const demo = new URLSearchParams(location.search).has('demo');
 
   let games = [], loaded = false, staleLeagues = [], offline = false;
-  let saved = demo ? null : read();   // explicit choice, or null = auto
+  // explicit choice, or null = auto. Not remembered across reloads: the display has no
+  // touchscreen or mouse, so a stored pick could never be changed back.
+  let saved = null;
   let auto = null, shown = null;
   let history = new Map();            // game id -> scores seen on the previous poll
-  let tab = null, page = 0, order = [];
-
-  function read() { try { return localStorage.getItem(KEY); } catch { return null; } }
-  function write(id) {
-    saved = id;
-    if (demo) return;
-    try { id ? localStorage.setItem(KEY, id) : localStorage.removeItem(KEY); } catch {}
-  }
+  let tab = null, sub = null, order = [], sports = [], leagues = [];
+  // keyboard highlight in the menu: the game, and its position in case the game vanishes
+  let sel = null, selAt = 0;
 
   // ---- hero ----
   const league = el('b', 'league'), status = el('span', 'status'), warn = el('span', 'warn');
@@ -40,20 +73,27 @@ export function mount(hero, bar) {
     return {box: el('div', 'team', el('div', 'who', abbr, name), num), abbr, name, num};
   });
   const teams = el('div', 'teams', sides[0].box, sides[1].box);
-  const play = el('div', 'play'), empty = el('div', 'empty', 'Loading scores…');
-  const root = el('div', 'sports', el('div', 'head', league, status, warn), teams, play, empty);
+  const field = makeField(), note = el('div', 'note');
+  const play = el('div', 'play'), scored = el('div', 'scored'), empty = el('div', 'empty', 'Loading scores…');
+  const root = el('div', 'sports', el('div', 'head', league, status, warn), teams, field.box, note, play, scored, empty);
   hero.append(root);
-  if (demo) bar.prepend(el('span', 'demo', 'DEMO'));
 
   // ---- menu ----
   const burger = el('button', 'burger', '☰');
   burger.setAttribute('aria-label', 'Choose game');
   bar.prepend(burger);
-  const tabs = el('div', 'tabs'), grid = el('div', 'grid');
+  // key hints; .long words are dropped on narrow screens
+  const keys = list => list.map(([key, word, long]) => el('span', 'key', el('b', '', key), el('span', long ? 'long' : '', ` ${word}`)));
+  const mode = el('span', 'mode');
+  burger.after(el('div', 'hint', mode, ...keys([['M', 'menu'], ['← →', 'game', true], ['A', 'auto']])));
+  const tabs = el('div', 'tabs'), subs = el('div', 'tabs subs'), grid = el('div', 'grid');
   const autoBtn = el('button', 'auto', 'Auto'), close = el('button', 'close', '✕');
   const prev = el('button', 'nav', '‹'), next = el('button', 'nav', '›');
   close.setAttribute('aria-label', 'Close menu');
-  const menu = el('div', 'menu', el('div', 'menubar', tabs, prev, next, autoBtn, close), grid);
+  const [leagueKey] = keys([['[ ]', 'league']]);
+  const help = el('div', 'hint', ...keys([['←↑↓→', 'move'], ['Enter', 'pick'], ['Tab', 'sport']]), leagueKey,
+    ...keys([['A', 'auto'], ['Esc', 'close']]));
+  const menu = el('div', 'menu', el('div', 'menubar', tabs, prev, next, autoBtn, close), subs, grid, help);
   menu.hidden = true;
   document.body.append(menu);
   const tiles = new Map();   // reused across polls so a tap is never lost to a re-render
@@ -64,7 +104,9 @@ export function mount(hero, bar) {
     const best = [...games].sort(byPriority)[0];
     const held = games.find(g => g.id === auto);
     // stay on the auto pick unless something more interesting came along
-    const pick = held && ORDER[held.state] <= ORDER[best.state] ? held : best;
+    const keep = held && (ORDER[held.state] - ORDER[best.state] ||
+      (held.state === 'in' ? held.rank - best.rank : 0)) <= 0;
+    const pick = keep ? held : best;
     auto = pick?.id ?? null;
     return pick;
   }
@@ -77,13 +119,23 @@ export function mount(hero, bar) {
     const old = offline || (g && staleLeagues.includes(g.league));
     set(warn, old && loaded ? '⚠ Reconnecting, scores may be old' : '');
     root.classList.toggle('old', !!old);
+    const picked = !!g && g.id === saved;
+    set(mode, picked ? 'Picked' : 'Auto');
+    mode.classList.toggle('picked', picked);
     set(league, g?.league ?? '');
     set(status, g?.status ?? '');
     if (g?.id !== shown) root.querySelectorAll('.fx').forEach(n => n.remove());
     shown = g?.id ?? null;
+    field.box.hidden = !g?.field;
+    note.hidden = !(g?.field || g?.note);
+    scored.hidden = !(g?.state === 'in' && g.scored);
+    root.classList.toggle('mid', !field.box.hidden || !note.hidden || !scored.hidden);
+    root.classList.toggle('small', !field.box.hidden);
     if (!g) return;
     root.classList.toggle('live', g.state === 'in');
     set(play, g.state === 'in' ? g.last?.text ?? '' : '');
+    set(scored, scored.hidden ? '' : `Last score: ${g.scored}`);
+    set(note, g.field ? field.update(g) : g.note ?? '');
     g.teams.forEach((t, i) => {
       const s = sides[i];
       set(s.abbr, t.abbr);
@@ -93,42 +145,57 @@ export function mount(hero, bar) {
     });
   }
 
+  function renderTabs(row, names, on, choose) {
+    if (row.dataset.names !== names.join()) {
+      row.dataset.names = names.join();
+      row.replaceChildren(...names.map(n => {
+        const b = el('button', 'tab', n);
+        b.onclick = () => choose(n);
+        return b;
+      }));
+    }
+    for (const b of row.children) b.classList.toggle('on', b.textContent === on);
+  }
+
   function renderMenu() {
     if (menu.hidden) return;
-    const leagues = [...new Set(games.map(g => g.league))].sort();
-    if (!leagues.includes(tab)) tab = leagues[0];
-    const byId = new Map(games.filter(g => g.league === tab).map(g => [g.id, g]));
+    const names = (list, key) => [...new Set([...list].sort((a, b) => a.rank - b.rank).map(g => g[key]))];
+    sports = names(games, 'sport');
+    if (!sports.includes(tab)) tab = sports[0];
+    // a sport with several leagues (soccer) gets a second row to choose the league
+    leagues = names(games.filter(g => g.sport === tab), 'league');
+    if (!leagues.includes(sub)) sub = leagues[0];
+    const byId = new Map(games.filter(g => g.sport === tab && g.league === sub).map(g => [g.id, g]));
     // order is frozen while the menu is open so tiles don't move under a finger
     order = order.filter(id => byId.has(id));
     order.push(...[...byId.values()].sort(byPriority).map(g => g.id).filter(id => !order.includes(id)));
+    if (!order.includes(sel))   // newly opened list: the game on screen; vanished: its neighbor
+      sel = (sel === null ? order.find(id => id === shown) ?? order[0] : order[Math.min(selAt, order.length - 1)]) ?? sel;
+    const at = order.indexOf(sel);
+    if (at >= 0) selAt = at;
     const pages = Math.max(1, Math.ceil(order.length / PAGE));
-    page = Math.min(page, pages - 1);
+    const page = Math.max(0, Math.floor(at / PAGE));   // the page follows the highlight
     prev.hidden = next.hidden = pages < 2;
     prev.disabled = page === 0;
     next.disabled = page === pages - 1;
     autoBtn.classList.toggle('on', !saved);
 
-    if (tabs.dataset.leagues !== leagues.join()) {
-      tabs.dataset.leagues = leagues.join();
-      tabs.replaceChildren(...leagues.map(l => {
-        const b = el('button', 'tab', l);
-        b.onclick = () => { tab = l; page = 0; order = []; renderMenu(); };
-        return b;
-      }));
-    }
-    for (const b of tabs.children) b.classList.toggle('on', b.textContent === tab);
+    renderTabs(tabs, sports, tab, pickSport);
+    subs.hidden = leagueKey.hidden = leagues.length < 2;
+    renderTabs(subs, leagues, sub, pickLeague);
 
     const wanted = order.slice(page * PAGE, (page + 1) * PAGE).map(id => {
       let b = tiles.get(id);
       if (!b) {
         b = el('button', 'tile', el('span', ''), el('span', ''), el('small', ''));
-        b.onclick = () => { write(id); toggle(false); render(); };
+        b.onclick = () => choose(id);
         tiles.set(id, b);
       }
       const g = byId.get(id);
       g.teams.forEach((t, i) => set(b.children[i], `${t.abbr} ${t.score ?? ''}`));
       set(b.children[2], g.status);
       b.classList.toggle('on', id === shown);
+      b.classList.toggle('sel', id === sel);
       b.classList.toggle('live', g.state === 'in');
       return b;
     });
@@ -137,21 +204,75 @@ export function mount(hero, bar) {
     if (!wanted.length) grid.textContent = 'No games right now';
   }
 
+  // switch to another list of games, highlighting afresh
+  function relist() {
+    sel = null; selAt = 0; order = [];
+    renderMenu();
+    // the tab rows scroll when narrow; keys must not select a tab that is out of sight
+    menu.querySelectorAll('.tabs .on').forEach(b => b.scrollIntoView({block: 'nearest', inline: 'nearest'}));
+  }
+  function pickSport(s) { tab = s; sub = null; relist(); }
+  function pickLeague(l) { sub = l; relist(); }
+  function choose(id) { saved = id; toggle(false); render(); }
+  function goAuto() { saved = null; auto = null; toggle(false); render(); }
+  function highlight(i) { sel = order[i] ?? sel; renderMenu(); }
+
   function toggle(open) {
     menu.hidden = !open;
     if (!open) return;
-    tab = games.find(g => g.id === shown)?.league ?? tab;
-    order = [];
-    const sorted = games.filter(g => g.league === tab).sort(byPriority);
-    page = Math.max(0, Math.floor(sorted.findIndex(g => g.id === shown) / PAGE));
-    renderMenu();
+    const now = games.find(g => g.id === shown);
+    tab = now?.sport ?? tab;
+    sub = now?.league ?? sub;
+    relist();
   }
   burger.onclick = () => toggle(true);
   close.onclick = () => toggle(false);
-  autoBtn.onclick = () => { write(null); auto = null; toggle(false); render(); };
-  prev.onclick = () => { page--; renderMenu(); };
-  next.onclick = () => { page++; renderMenu(); };
-  addEventListener('keydown', e => e.key === 'Escape' && toggle(false));
+  autoBtn.onclick = goAuto;
+  prev.onclick = () => highlight((Math.floor(selAt / PAGE) - 1) * PAGE);
+  next.onclick = () => highlight((Math.floor(selAt / PAGE) + 1) * PAGE);
+
+  // ---- keyboard ----
+  const cycle = (list, on, by) => list[(list.indexOf(on) + by + list.length) % list.length];
+  function browse(by) {   // previous/next game from the main view
+    if (!games.length) return;
+    saved = cycle([...games].sort(byPriority).map(g => g.id), shown, by);
+    render();
+  }
+  function move(key) {
+    // the list is read row by row, so running off a page's edge lands on the next one
+    const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const last = order.length - 1;
+    let to = selAt + {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols}[key];
+    // down into a short last row goes to its final tile
+    if (to > last && Math.floor(selAt / cols) < Math.floor(last / cols)) to = last;
+    if (to >= 0 && to <= last) highlight(to);
+  }
+  const shared = {a: e => e.repeat || goAuto()};
+  const mainKeys = {...shared,
+    m: e => e.repeat || toggle(true),
+    ArrowLeft: () => browse(-1),
+    ArrowRight: () => browse(1),
+  };
+  const menuKeys = {...shared,
+    m: e => e.repeat || toggle(false),
+    Escape: e => e.repeat || toggle(false),
+    Enter: e => e.repeat || (order.includes(sel) && choose(sel)),
+    Tab: e => sports.length > 1 && pickSport(cycle(sports, tab, e.shiftKey ? -1 : 1)),
+    '[': () => stepLeague(-1),
+    ']': () => stepLeague(1),
+    ArrowLeft: e => move(e.key),
+    ArrowRight: e => move(e.key),
+    ArrowUp: e => move(e.key),
+    ArrowDown: e => move(e.key),
+  };
+  const stepLeague = by => leagues.length > 1 && pickLeague(cycle(leagues, sub, by));
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const run = (menu.hidden ? mainKeys : menuKeys)[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    // a held Enter must not go on to click whatever button has focus
+    if (run || (e.key === 'Enter' && e.repeat)) e.preventDefault();
+    run?.(e);
+  });
 
   function update(data, stale) {
     const before = shown;
@@ -169,8 +290,5 @@ export function mount(hero, bar) {
   }
   const fail = () => { offline = true; render(); };
   render();
-
-  if (!demo) return {update, fail};
-  import('./sports-demo.js').then(m => m.run(d => update(d, false), () => shown));
-  return null;   // demo never polls the real feed
+  return {update, fail};
 }
