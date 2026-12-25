@@ -58,11 +58,18 @@ button:disabled{opacity:.3}
 .hint{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px;color:#666}
 .hint b{color:#999}
 .hint .key{margin-right:1em}
+.hint .key.hit,.hint .key.hit b{color:#000;background:#ffd23f}
+.hint .lost{display:none;color:#ffb020}
+.hint.lost>*{display:none}
+.hint.lost>.lost{display:inline}
+.hint .short{display:none}
 .mode{margin-right:1em;text-transform:uppercase;font-size:11px;font-weight:700}
 .mode.picked{color:#4da3ff}
+.mode.demo{color:#ffb020}
 .menu .hint{flex:none;text-align:center}
 @media (max-width:600px){
   .hint .long{display:none}
+  .hint .short{display:inline}
   #bar .hint{font-size:12px}
   .hint .key,.mode{margin-right:.5em}
 }

@@ -17,6 +17,14 @@ const byPriority = (a, b) => ORDER[a.state] - ORDER[b.state] ||
   (a.state === 'post' ? b.start - a.start : a.start - b.start) || a.rank - b.rank;
 const score = t => t.score ?? '–';
 
+// Key names follow e.key, so AZERTY, Dvorak etc. work. Only when that is unusable (an input
+// method's "Process", a dead key, a Cyrillic letter...) fall back to the physical key.
+const CODES = {KeyM: 'm', KeyA: 'a', KeyD: 'd', BracketLeft: '[', BracketRight: ']', NumpadEnter: 'Enter',
+  ...Object.fromEntries(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Tab'].map(k => [k, k]))};
+const unusable = /^$|^(Process|Unidentified|Dead)$|^(?!\p{Script=Latin})\p{L}$/u;
+const keyName = e => (unusable.test(e.key) && CODES[e.code]) ||
+  (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+
 // Football field. The away team is on the left like its score, so it drives right.
 function makeField() {
   const ends = [el('div', 'end'), el('div', 'end')];
@@ -63,6 +71,8 @@ export function mount(hero, bar) {
   let auto = null, shown = null;
   let history = new Map();            // game id -> scores seen on the previous poll
   let tab = null, sub = null, order = [], sports = [], leagues = [];
+  let demo = null;                    // while demo mode is on: {stop, saved}
+  let latest = null;                  // newest real {data, stale}, kept up to date during a demo
   // keyboard highlight in the menu: the game, and its position in case the game vanishes
   let sel = null, selAt = 0;
 
@@ -83,16 +93,26 @@ export function mount(hero, bar) {
   burger.setAttribute('aria-label', 'Choose game');
   bar.prepend(burger);
   // key hints; .long words are dropped on narrow screens
-  const keys = list => list.map(([key, word, long]) => el('span', 'key', el('b', '', key), el('span', long ? 'long' : '', ` ${word}`)));
+  // names: the keys that light this hint up when pressed
+  const keys = list => list.map(([key, word, names, long]) => {
+    const n = el('span', 'key', el('b', '', key), el('span', long ? 'long' : '', ` ${word}`));
+    n.dataset.keys = names;
+    return n;
+  });
   const mode = el('span', 'mode');
-  burger.after(el('div', 'hint', mode, ...keys([['M', 'menu'], ['← →', 'game', true], ['A', 'auto']])));
+  const [demoKey] = keys([['D', 'demo', 'd', true]]);
+  const hint = el('div', 'hint', mode,
+    ...keys([['M', 'menu', 'm'], ['← →', 'game', 'ArrowLeft ArrowRight', true], ['A', 'auto', 'a']]), demoKey,
+    el('span', 'lost', el('span', 'long', 'Keyboard not focused'), el('span', 'short', 'No focus'), ': press Alt+Tab'));
+  burger.after(hint);
   const tabs = el('div', 'tabs'), subs = el('div', 'tabs subs'), grid = el('div', 'grid');
   const autoBtn = el('button', 'auto', 'Auto'), close = el('button', 'close', '✕');
   const prev = el('button', 'nav', '‹'), next = el('button', 'nav', '›');
   close.setAttribute('aria-label', 'Close menu');
-  const [leagueKey] = keys([['[ ]', 'league']]);
-  const help = el('div', 'hint', ...keys([['←↑↓→', 'move'], ['Enter', 'pick'], ['Tab', 'sport']]), leagueKey,
-    ...keys([['A', 'auto'], ['Esc', 'close']]));
+  const [leagueKey] = keys([['[ ]', 'league', '[ ]']]);
+  const help = el('div', 'hint',
+    ...keys([['←↑↓→', 'move', 'ArrowLeft ArrowUp ArrowDown ArrowRight'], ['Enter', 'pick', 'Enter'], ['Tab', 'sport', 'Tab']]),
+    leagueKey, ...keys([['A', 'auto', 'a'], ['Esc', 'close', 'Escape']]));
   const menu = el('div', 'menu', el('div', 'menubar', tabs, prev, next, autoBtn, close), subs, grid, help);
   menu.hidden = true;
   document.body.append(menu);
@@ -120,8 +140,10 @@ export function mount(hero, bar) {
     set(warn, old && loaded ? '⚠ Reconnecting, scores may be old' : '');
     root.classList.toggle('old', !!old);
     const picked = !!g && g.id === saved;
-    set(mode, picked ? 'Picked' : 'Auto');
-    mode.classList.toggle('picked', picked);
+    set(mode, demo ? 'Demo' : picked ? 'Picked' : 'Auto');
+    mode.classList.toggle('picked', picked && !demo);
+    mode.classList.toggle('demo', !!demo);
+    set(demoKey.lastChild, demo ? ' exit demo' : ' demo');
     set(league, g?.league ?? '');
     set(status, g?.status ?? '');
     if (g?.id !== shown) root.querySelectorAll('.fx').forEach(n => n.remove());
@@ -252,6 +274,7 @@ export function mount(hero, bar) {
     m: e => e.repeat || toggle(true),
     ArrowLeft: () => browse(-1),
     ArrowRight: () => browse(1),
+    d: e => e.repeat || toggleDemo().catch(console.error),
   };
   const menuKeys = {...shared,
     m: e => e.repeat || toggle(false),
@@ -260,21 +283,42 @@ export function mount(hero, bar) {
     Tab: e => sports.length > 1 && pickSport(cycle(sports, tab, e.shiftKey ? -1 : 1)),
     '[': () => stepLeague(-1),
     ']': () => stepLeague(1),
-    ArrowLeft: e => move(e.key),
-    ArrowRight: e => move(e.key),
-    ArrowUp: e => move(e.key),
-    ArrowDown: e => move(e.key),
+    ArrowLeft: () => move('ArrowLeft'),
+    ArrowRight: () => move('ArrowRight'),
+    ArrowUp: () => move('ArrowUp'),
+    ArrowDown: () => move('ArrowDown'),
   };
   const stepLeague = by => leagues.length > 1 && pickLeague(cycle(leagues, sub, by));
+  // briefly light the hint of a handled key, to show that presses reach the page
+  const unlight = new Map();
+  function flash(name) {
+    for (const n of document.querySelectorAll('.hint .key')) {
+      if (!n.dataset.keys.split(' ').includes(name)) continue;
+      n.classList.add('hit');
+      clearTimeout(unlight.get(n));
+      unlight.set(n, setTimeout(() => n.classList.remove('hit'), 200));
+    }
+  }
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const run = (menu.hidden ? mainKeys : menuKeys)[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    const name = keyName(e);
+    const run = (menu.hidden ? mainKeys : menuKeys)[name];
     // a held Enter must not go on to click whatever button has focus
-    if (run || (e.key === 'Enter' && e.repeat)) e.preventDefault();
+    if (run || (name === 'Enter' && e.repeat)) e.preventDefault();
+    if (run) flash(name);
     run?.(e);
   });
 
-  function update(data, stale) {
+  // without focus no key reaches the page, so say so. Polled too: a window
+  // that never had focus fires no blur.
+  const checkFocus = () => hint.classList.toggle('lost', !document.hasFocus());
+  addEventListener('focus', checkFocus);
+  addEventListener('blur', checkFocus);
+  setInterval(checkFocus, 1000);
+  window.focus();   // only helps within the browser; it can't take focus from another window
+  checkFocus();
+
+  function show(data, stale) {
     const before = shown;
     games = data.games;
     loaded = true;
@@ -288,7 +332,32 @@ export function mount(hero, bar) {
     if (shown && shown === before && events.has(shown) && !document.hidden)
       celebrate(root, sides, games.find(g => g.id === shown), events.get(shown));
   }
-  const fail = () => { offline = true; render(); };
+
+  // ---- feed, real or demo ----
+  function update(data, stale) {
+    latest = {data, stale};
+    if (!demo) show(data, stale);
+  }
+  function fail() {
+    if (latest) latest.stale = true;
+    if (!demo) { offline = true; render(); }
+  }
+  async function toggleDemo() {
+    if (!demo) {
+      const {run} = await import('./sports-demo.js');
+      if (demo) return;   // pressed twice while loading
+      demo = {saved, stop: null};
+      saved = auto = null;
+      demo.stop = run(d => show(d, false), () => shown);
+      return;
+    }
+    demo.stop();
+    saved = demo.saved;   // back to whatever was picked before
+    demo = auto = null;
+    if (latest) return show(latest.data, latest.stale);
+    games = []; loaded = false;   // no real scores have arrived yet
+    render();
+  }
   render();
   return {update, fail};
 }
