@@ -36,4 +36,11 @@ async def get(name: str, response: Response):
         response.headers["X-Stale"] = "1"
     return data
 
-app.mount("/", StaticFiles(directory="static", html=True))
+class Static(StaticFiles):
+    """Make browsers revalidate files, so a kiosk doesn't keep an old UI after an update."""
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+app.mount("/", Static(directory="static", html=True))
