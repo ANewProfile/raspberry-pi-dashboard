@@ -1,43 +1,43 @@
-<!doctype html><meta charset="utf-8">
+<!doctype html><html class="idle"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dashboard</title>
 <style>
-  *{box-sizing:border-box;cursor:none!important}
-  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#eee;font:16px system-ui}
-  body{display:flex;flex-direction:column;height:100vh;height:100dvh;padding:8px;gap:8px;user-select:none}
-  #bar{display:flex;align-items:center;gap:8px;height:52px;flex:none}
-  #strip{display:flex;justify-content:flex-end;gap:8px;margin-left:auto;min-width:0;height:100%;overflow:hidden}
-  #hero{flex:1;min-height:0;display:flex}
-  #hero>*{flex:1;min-width:0;min-height:0}
-  .card{display:flex;align-items:center;gap:.6em;background:#151515;border-radius:10px;padding:0 14px;white-space:nowrap;overflow:hidden}
-  .card.stale{opacity:.35}
-  h2{margin:0;font-size:11px;color:#888;text-transform:uppercase}
-  @media (max-width:480px){ .card h2{display:none} }
+  /* dot-matrix LED font, SIL OFL (fonts/BitcountGridSingle-OFL.txt), served locally so it works offline */
+  @font-face{font-family:Bitcount;src:url(/fonts/BitcountGridSingle.ttf) format("truetype");font-weight:100 900;font-display:block}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#ffb000;font:500 16px Bitcount,"DejaVu Sans Mono",monospace}
+  body{height:100vh;height:100dvh;user-select:none}
+  main{height:100%;display:flex;flex-direction:column}
+  /* the mouse has been still: no cursor anywhere, and hover controls go with it */
+  html.idle,html.idle *{cursor:none!important}
+  html.idle .ctl{visibility:hidden}
 </style>
-<header id="bar"><div id="strip"></div></header>
-<main id="hero"></main>
+<main></main>
 <script>
-// A widget module (/w/{name}.js) exports either a default data -> HTML function (shown
-// as a compact card in the top strip) or mount(hero, bar) -> {update(data, stale), fail()}
-// to take over the main area (return null to skip polling).
-const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const IDLE = 3000;   // ms without mouse movement before the cursor hides
+let idleTimer, pointer = '';
+function wake() {
+  root.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(sleep, IDLE);
+}
+function sleep() {
+  if (root.classList.contains('dragging')) return wake();
+  root.classList.add('idle');
+  dispatchEvent(new Event('idle'));
+}
+addEventListener('pointermove', e => {   // only real movement counts
+  const at = `${e.screenX},${e.screenY}`;
+  if (at !== pointer) { pointer = at; wake(); }
+}, true);
+for (const type of ['pointerdown', 'pointerup', 'wheel']) addEventListener(type, wake, true);
+addEventListener('contextmenu', e => e.preventDefault());
 
+// A widget module (/w/{name}.js) exports mount(main) -> {update(data, stale), fail()}.
 async function mount(name) {
   const mod = await import(`/w/${name}.js`);
-  let view;
-  if (mod.mount) view = mod.mount($('hero'), $('bar'));
-  else {
-    const card = document.createElement('section');
-    card.className = 'card';
-    card.innerHTML = '<h2></h2><div></div>';
-    card.firstChild.textContent = name;
-    $('strip').append(card);
-    view = {
-      update(data, stale) { card.lastChild.innerHTML = mod.default(data); card.classList.toggle('stale', stale); },
-      fail() { card.classList.add('stale'); },
-    };
-  }
-  if (!view) return;
+  const view = mod.mount(document.querySelector('main'));
   // setTimeout after each response, so requests never overlap
   const tick = async () => {
     let wait = 15;

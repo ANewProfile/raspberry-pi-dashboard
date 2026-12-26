@@ -9,11 +9,12 @@ KEEP_PAST, KEEP_AHEAD = 3 * 86400, 10 * 86400   # hide games further away than t
 FOLLOW = set()   # e.g. {"BOS"} to filter; empty = all games
 
 # (ESPN path, menu tab, league name), most interesting first: when several games
-# are live, auto mode prefers the ones nearer the top. Path None = not on ESPN.
+# are live, auto mode prefers the ones nearer the top. The NBA also comes first among
+# games that haven't started or are over (see w/assign.js). Path None = not on ESPN.
 LEAGUES = [
+    ("basketball/nba", "NBA", "NBA"),
     ("football/nfl", "NFL", "NFL"),
     (None, "UFA", "UFA"),
-    ("basketball/nba", "NBA", "NBA"),
     ("baseball/mlb", "MLB", "MLB"),
     ("basketball/wnba", "WNBA", "WNBA"),
     ("soccer/fifa.world", "SOCCER", "World Cup"),

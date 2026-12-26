@@ -64,6 +64,8 @@ export function celebrate(root, sides, game, events) {
   const {kind, team, delta} = top, t = game.teams[team];
   root.querySelectorAll('.fx').forEach(n => n.remove());
   const fx = add(root, `fx ${kind}${calm ? ' calm' : ''}`);
+  // distances are relative to the widget, not the screen
+  const w = x => `${x * root.clientWidth / 100}px`, h = y => `${y * root.clientHeight / 100}px`;
   fx.style.setProperty('--team', t.color);
   setTimeout(() => fx.remove(), LIFE[kind]);
 
@@ -85,11 +87,11 @@ export function celebrate(root, sides, game, events) {
 
   anim(add(fx, 'flash'), [{opacity: 0}, {opacity: .5, offset: .1}, {opacity: 0}], 900);
   anim(banner, kind === 'td'
-    ? [{opacity: 0, transform: 'translateX(-100vw) skewX(-20deg)'},
-       {opacity: 1, transform: 'translateX(3vw) skewX(-8deg)', offset: .14},
+    ? [{opacity: 0, transform: `translateX(${w(-100)}) skewX(-20deg)`},
+       {opacity: 1, transform: `translateX(${w(3)}) skewX(-8deg)`, offset: .14},
        {opacity: 1, transform: 'none', offset: .2},
        {opacity: 1, transform: 'scale(1.06)', offset: .85},
-       {opacity: 0, transform: 'translateX(100vw) skewX(-20deg)'}]
+       {opacity: 0, transform: `translateX(${w(100)}) skewX(-20deg)`}]
     : [{opacity: 0, transform: 'scale(.2)'},
        {opacity: 1, transform: 'scale(1.15)', offset: .15},
        {opacity: 1, transform: 'scale(1)', offset: .25},
@@ -101,24 +103,24 @@ export function celebrate(root, sides, game, events) {
       anim(add(fx, 'ring'), [{opacity: .9, transform: 'scale(.1)'}, {opacity: 0, transform: 'scale(1.6)'}], 1100, 900 + delay);
     add(fx, 'hoop');
     anim(add(fx, 'ball', '🏀'), [   // arc into the hoop, then drop through
-      {transform: 'translate(-45vw,30vh) rotate(0)', opacity: 1},
-      {transform: 'translate(-20vw,-28vh) rotate(300deg)', opacity: 1, offset: .35},
+      {transform: `translate(${w(-45)},${h(30)}) rotate(0)`, opacity: 1},
+      {transform: `translate(${w(-20)},${h(-28)}) rotate(300deg)`, opacity: 1, offset: .35},
       {transform: 'translate(0,0) rotate(640deg)', opacity: 1, offset: .65},
-      {transform: 'translate(0,22vh) rotate(800deg)', opacity: 0}], 1500);
+      {transform: `translate(0,${h(22)}) rotate(800deg)`, opacity: 0}], 1500);
   } else if (kind === 'fg') {
     add(fx, 'posts');
     anim(add(fx, 'ball', '🏈'), [   // kicked up between the uprights, shrinking away
-      {transform: 'translate(0,45vh) scale(1.8) rotate(0)', opacity: 1},
+      {transform: `translate(0,${h(45)}) scale(1.8) rotate(0)`, opacity: 1},
       {transform: 'translate(0,0) scale(1) rotate(540deg)', opacity: 1, offset: .6},
-      {transform: 'translate(0,-14vh) scale(.5) rotate(900deg)', opacity: 0}], 1700);
+      {transform: `translate(0,${h(-14)}) scale(.5) rotate(900deg)`, opacity: 0}], 1700);
   } else if (kind === 'td' || kind === 'goal' || kind === 'hr') {
-    const colors = [t.color, '#fff', '#ffd23f'];
+    const colors = [t.color, '#fff', '#ffb000'];
     for (let i = 0; i < CONFETTI; i++) {
       const bit = add(fx, 'bit');
       bit.style.left = `${(i + Math.random()) * 100 / CONFETTI}%`;
       bit.style.background = colors[i % colors.length];
       anim(bit, [{transform: 'translateY(0) rotate(0)', opacity: 1},
-                 {transform: `translate(${Math.random() * 16 - 8}vw,105vh) rotate(${Math.random() * 1080}deg)`, opacity: .8}],
+                 {transform: `translate(${w(Math.random() * 16 - 8)},${h(105)}) rotate(${Math.random() * 1080}deg)`, opacity: .8}],
            1500 + Math.random() * 900, Math.random() * 500);
     }
   }
